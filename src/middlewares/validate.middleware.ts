@@ -20,26 +20,34 @@ export const validateObjectId = (paramName: string = 'id') => {
 };
 
 /**
- * Kiểm tra danh sách trường bắt buộc phải là chuỗi không rỗng trong req.body
+ * Validate req.body là object và các trường bắt buộc phải là chuỗi không rỗng
+ */
+export const assertRequiredBodyStrings = (body: unknown, fields: string[]): void => {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new ApiError(400, 'Request body không hợp lệ');
+    }
+
+    const record = body as Record<string, unknown>;
+    const missing = fields.filter((field) => {
+        const val = record[field];
+        return typeof val !== 'string' || val.trim() === '';
+    });
+
+    if (missing.length > 0) {
+        throw new ApiError(400, `Thiếu hoặc không hợp lệ các trường bắt buộc: ${missing.join(', ')}`);
+    }
+};
+
+/**
+ * Middleware kiểm tra danh sách trường bắt buộc phải là chuỗi không rỗng trong req.body
  */
 export const requireBodyFields = (fields: string[]) => {
     return (req: Request, _res: Response, next: NextFunction): void => {
-        const body = req.body as Record<string, unknown> | undefined;
-        if (!body || typeof body !== 'object' || Array.isArray(body)) {
-            next(new ApiError(400, 'Request body không hợp lệ'));
-            return;
+        try {
+            assertRequiredBodyStrings(req.body, fields);
+            next();
+        } catch (error) {
+            next(error);
         }
-
-        const missing = fields.filter((field) => {
-            const val = body[field];
-            return typeof val !== 'string' || val.trim() === '';
-        });
-
-        if (missing.length > 0) {
-            next(new ApiError(400, `Thiếu hoặc không hợp lệ các trường bắt buộc: ${missing.join(', ')}`));
-            return;
-        }
-
-        next();
     };
 };

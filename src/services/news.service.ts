@@ -112,8 +112,13 @@ const queryNewsList = async (
         filter.category = query.category;
     }
 
-    if (query.search && query.search.trim()) {
-        filter.$text = { $search: query.search.trim() };
+    if (query.search !== undefined) {
+        if (typeof query.search !== 'string') {
+            throw new ApiError(400, 'Tham số search phải là chuỗi');
+        }
+        if (query.search.trim()) {
+            filter.$text = { $search: query.search.trim() };
+        }
     }
 
     const sort: Record<string, 1 | -1> = { [sortBy]: order };

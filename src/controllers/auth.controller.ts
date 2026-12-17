@@ -8,6 +8,7 @@ import {
     refreshTokenService,
     logoutService,
 } from '../services/auth.service.js';
+import { assertRequiredBodyStrings } from '../middlewares/validate.middleware.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 
 // =============================================
@@ -15,6 +16,7 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 // =============================================
 export const register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+        assertRequiredBodyStrings(req.body, ['name', 'email', 'password']);
         const { name, email, password } = req.body;
         const result = await registerService({ name, email, password });
 
@@ -29,6 +31,7 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 // =============================================
 export const login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+        assertRequiredBodyStrings(req.body, ['email', 'password']);
         const { email, password } = req.body;
         const result = await loginService({ email, password });
 
@@ -43,6 +46,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 // =============================================
 export const refreshToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+        assertRequiredBodyStrings(req.body, ['refreshToken']);
         const { refreshToken: token } = req.body;
         const result = await refreshTokenService(token);
 
