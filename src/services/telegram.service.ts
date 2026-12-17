@@ -38,6 +38,10 @@ interface TelegramSendResponse {
     result?: {
         message_id: number;
         photo?: TelegramPhotoSize[];
+        animation?: {
+            file_id: string;
+            file_unique_id: string;
+        };
         document?: {
             file_id: string;
             file_unique_id: string;
@@ -112,16 +116,26 @@ export const uploadToTelegram = async (
         };
     }
 
-    if (!data.result.photo || data.result.photo.length === 0) {
-        throw new ApiError(500, 'Upload ảnh lên Telegram thất bại: Không nhận được photo');
+    if (data.result.photo && data.result.photo.length > 0) {
+        const photo = data.result.photo[data.result.photo.length - 1];
+        return {
+            file_id: photo.file_id,
+            file_unique_id: photo.file_unique_id,
+            message_id: data.result.message_id,
+        };
     }
 
-    const photo = data.result.photo[data.result.photo.length - 1];
-    return {
-        file_id: photo.file_id,
-        file_unique_id: photo.file_unique_id,
-        message_id: data.result.message_id,
-    };
+    // Telegram có thể trả về animation hoặc document khi gửi GIF qua sendPhoto
+    const fallbackFile = data.result.animation || data.result.document;
+    if (fallbackFile) {
+        return {
+            file_id: fallbackFile.file_id,
+            file_unique_id: fallbackFile.file_unique_id,
+            message_id: data.result.message_id,
+        };
+    }
+
+    throw new ApiError(500, 'Upload ảnh lên Telegram thất bại: Không nhận được dữ liệu file');
 };
 
 // ==============================

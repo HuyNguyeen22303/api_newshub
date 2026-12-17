@@ -94,7 +94,9 @@ export const serveFile = async (
         };
 
         if (originalName && !contentType.startsWith('image/')) {
-            headers['Content-Disposition'] = `inline; filename="${encodeURIComponent(originalName)}"`;
+            const safeAsciiName = originalName.replace(/[^\x20-\x7E]|["\\]/g, '_');
+            headers['Content-Disposition'] =
+                `inline; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(originalName)}`;
         }
 
         res.set(headers);

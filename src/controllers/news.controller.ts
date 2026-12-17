@@ -101,14 +101,18 @@ export const getNewsById = async (req: Request, res: Response, next: NextFunctio
 // =============================================
 export const createNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const { title, content, summary, category, tags, status } = req.body;
+        const { title, content, summary, category, tags, status } = req.body || {};
 
-        if (!title || !content || !category) {
+        if (
+            typeof title !== 'string' || !title.trim() ||
+            typeof content !== 'string' || !content.trim() ||
+            typeof category !== 'string' || !category.trim()
+        ) {
             throw new ApiError(400, 'Vui lòng nhập đầy đủ title, content, category');
         }
 
         // Nếu có file ảnh thumbnail → upload lên Telegram và lưu metadata
-        let thumbnail: string | undefined = req.body.thumbnail;
+        let thumbnail: string | undefined = req.body?.thumbnail;
         if (req.file) {
             const uploaded = await uploadAssetService(req.file, req.user!._id, 'image');
             thumbnail = uploaded.url;
@@ -136,8 +140,8 @@ export const createNews = async (req: Request, res: Response, next: NextFunction
 export const updateNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
         const { id } = req.params;
-        const { title, content, summary, category, tags, status } = req.body;
-        let thumbnail: string | undefined = req.body.thumbnail;
+        const { title, content, summary, category, tags, status } = req.body || {};
+        let thumbnail: string | undefined = req.body?.thumbnail;
 
         // Nếu có file ảnh thumbnail mới → upload lên Telegram và lưu metadata
         if (req.file) {

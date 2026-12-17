@@ -14,6 +14,15 @@ const errorHandler = (
     // Log lỗi ra console (debug)
     console.error('❌ Error:', err.message);
 
+    // Lỗi JSON body không hợp lệ từ express.json()
+    if (err instanceof SyntaxError && 'body' in err) {
+        res.status(400).json({
+            success: false,
+            message: 'Dữ liệu JSON không hợp lệ',
+        });
+        return;
+    }
+
     // Lỗi Multer (file upload)
     if (err instanceof multer.MulterError) {
         const multerMessages: Record<string, string> = {

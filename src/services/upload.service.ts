@@ -41,17 +41,22 @@ export const uploadAssetService = async (
         ? `/api/upload/file/${file_id}`
         : `/api/upload/image/${file_id}`;
 
-    await Upload.create({
-        fileId: file_id,
-        fileUniqueId: file_unique_id,
-        messageId: message_id,
-        originalName: file.originalname,
-        mimetype: file.mimetype,
-        size: file.size,
-        url,
-        fileType,
-        uploadedBy: userId,
-    });
+    await Upload.findOneAndUpdate(
+        { fileId: file_id },
+        {
+            fileId: file_id,
+            fileUniqueId: file_unique_id,
+            messageId: message_id,
+            originalName: file.originalname,
+            mimetype: file.mimetype,
+            size: file.size,
+            url,
+            fileType,
+            uploadedBy: userId,
+            isDeleted: false,
+        },
+        { upsert: true, new: true }
+    );
 
     return {
         url,

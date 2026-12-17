@@ -20,23 +20,23 @@ export const validateObjectId = (paramName: string = 'id') => {
 };
 
 /**
- * Kiểm tra danh sách trường bắt buộc có mặt và không rỗng trong req.body
+ * Kiểm tra danh sách trường bắt buộc phải là chuỗi không rỗng trong req.body
  */
 export const requireBodyFields = (fields: string[]) => {
     return (req: Request, _res: Response, next: NextFunction): void => {
         const body = req.body as Record<string, unknown> | undefined;
-        if (!body || typeof body !== 'object') {
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
             next(new ApiError(400, 'Request body không hợp lệ'));
             return;
         }
 
         const missing = fields.filter((field) => {
             const val = body[field];
-            return val === undefined || val === null || (typeof val === 'string' && val.trim() === '');
+            return typeof val !== 'string' || val.trim() === '';
         });
 
         if (missing.length > 0) {
-            next(new ApiError(400, `Thiếu hoặc rỗng các trường bắt buộc: ${missing.join(', ')}`));
+            next(new ApiError(400, `Thiếu hoặc không hợp lệ các trường bắt buộc: ${missing.join(', ')}`));
             return;
         }
 
