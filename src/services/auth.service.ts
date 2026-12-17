@@ -2,8 +2,9 @@
 // Business logic cho xác thực: register, login, refresh token, logout
 
 import jwt from 'jsonwebtoken';
-import User, { IUser } from '../models/user.model.js';
+import User from '../models/user.model.js';
 import ApiError from '../utils/ApiError.js';
+import env from '../config/env.js';
 
 // ==============================
 // Helper: Tạo Access Token (ngắn hạn)
@@ -11,8 +12,8 @@ import ApiError from '../utils/ApiError.js';
 const generateAccessToken = (userId: string): string => {
     return jwt.sign(
         { userId },
-        process.env.JWT_SECRET as string,
-        { expiresIn: '15m' }
+        env.jwtSecret,
+        { expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'] }
     );
 };
 
@@ -22,8 +23,8 @@ const generateAccessToken = (userId: string): string => {
 const generateRefreshToken = (userId: string): string => {
     return jwt.sign(
         { userId },
-        process.env.JWT_REFRESH_SECRET as string,
-        { expiresIn: '7d' }
+        env.jwtRefreshSecret,
+        { expiresIn: env.jwtRefreshExpiresIn as jwt.SignOptions['expiresIn'] }
     );
 };
 
@@ -35,7 +36,9 @@ export const registerService = async (data: {
     email: string;
     password: string;
 }) => {
-    const { name, email, password } = data;
+    const name = data.name.trim();
+    const email = data.email.trim().toLowerCase();
+    const { password } = data;
 
     // Kiểm tra email đã tồn tại chưa
     const existingUser = await User.findOne({ email });
@@ -74,7 +77,8 @@ export const loginService = async (data: {
     email: string;
     password: string;
 }) => {
-    const { email, password } = data;
+    const email = data.email.trim().toLowerCase();
+    const { password } = data;
 
     // Tìm user theo email, lấy kèm password (vì select: false)
     const user = await User.findOne({ email }).select('+password');
@@ -121,7 +125,7 @@ export const refreshTokenService = async (token: string) => {
     // Verify refresh token
     let decoded: jwt.JwtPayload;
     try {
-        decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET as string) as jwt.JwtPayload;
+        decoded = jwt.verify(token, env.jwtRefreshSecret) as jwt.JwtPayload;
     } catch {
         throw new ApiError(401, 'Refresh token không hợp lệ hoặc đã hết hạn');
     }
@@ -130,6 +134,10 @@ export const refreshTokenService = async (token: string) => {
     const user = await User.findById(decoded.userId).select('+refreshToken');
     if (!user || user.refreshToken !== token) {
         throw new ApiError(401, 'Refresh token không hợp lệ');
+    }
+
+    if (!user.isActive) {
+        throw new ApiError(403, 'Tài khoản đã bị khóa');
     }
 
     // Cấp access token mới

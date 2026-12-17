@@ -5,6 +5,8 @@ import { Request, Response, NextFunction } from 'express';
 import {
     getAllNewsService,
     getNewsByIdService,
+    getManageNewsService,
+    getManageNewsByIdService,
     createNewsService,
     updateNewsService,
     deleteNewsService,
@@ -12,8 +14,9 @@ import {
     rejectNewsService,
     getPendingNewsService,
 } from '../services/news.service.js';
-import { uploadToTelegram } from '../services/telegram.service.js';
+import { uploadAssetService } from '../services/upload.service.js';
 import ApiError from '../utils/ApiError.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
 
 // =============================================
 // GET /api/news — Lấy danh sách tin tức (PUBLIC)
@@ -23,20 +26,57 @@ export const getAllNews = async (req: Request, res: Response, next: NextFunction
         const { page, limit, search, category, sortBy, order } = req.query;
 
         const result = await getAllNewsService({
-            page: Number(page) || 1,
-            limit: Number(limit) || 10,
-            search: search as string,
-            category: category as string,
-            sortBy: sortBy as string,
-            order: order as 'asc' | 'desc',
+            page: Number(page) || undefined,
+            limit: Number(limit) || undefined,
+            search: search as string | undefined,
+            category: category as string | undefined,
+            sortBy: sortBy as string | undefined,
+            order: order as 'asc' | 'desc' | undefined,
         });
 
-        res.status(200).json({
-            success: true,
-            message: 'Lấy danh sách tin tức thành công',
-            data: result.news,
-            pagination: result.pagination,
-        });
+        sendSuccess(res, 200, 'Lấy danh sách tin tức thành công', result.news, result.pagination);
+    } catch (error) {
+        next(error);
+    }
+};
+
+// =============================================
+// GET /api/news/manage — Tìm kiếm, lọc, sắp xếp tin tức (PRIVATE)
+// =============================================
+export const getManageNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const { page, limit, search, category, status, author, sortBy, order } = req.query;
+
+        const result = await getManageNewsService(
+            {
+                page: Number(page) || undefined,
+                limit: Number(limit) || undefined,
+                search: search as string | undefined,
+                category: category as string | undefined,
+                status: status as string | undefined,
+                author: author as string | undefined,
+                sortBy: sortBy as string | undefined,
+                order: order as 'asc' | 'desc' | undefined,
+            },
+            req.user!._id,
+            req.user!.role
+        );
+
+        sendSuccess(res, 200, 'Lấy danh sách tin tức quản trị thành công', result.news, result.pagination);
+    } catch (error) {
+        next(error);
+    }
+};
+
+// =============================================
+// GET /api/news/manage/:id — Chi tiết tin tức nội bộ (PRIVATE)
+// =============================================
+export const getManageNewsById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+        const { id } = req.params;
+        const news = await getManageNewsByIdService(id as string, req.user!._id, req.user!.role);
+
+        sendSuccess(res, 200, 'Lấy chi tiết tin tức thành công', news);
     } catch (error) {
         next(error);
     }
@@ -50,11 +90,7 @@ export const getNewsById = async (req: Request, res: Response, next: NextFunctio
         const { id } = req.params;
         const news = await getNewsByIdService(id as string);
 
-        res.status(200).json({
-            success: true,
-            message: 'Lấy chi tiết tin tức thành công',
-            data: news,
-        });
+        sendSuccess(res, 200, 'Lấy chi tiết tin tức thành công', news);
     } catch (error) {
         next(error);
     }
@@ -71,15 +107,11 @@ export const createNews = async (req: Request, res: Response, next: NextFunction
             throw new ApiError(400, 'Vui lòng nhập đầy đủ title, content, category');
         }
 
-        // Nếu có file ảnh thumbnail → upload lên Telegram
-        let thumbnail: string | undefined;
+        // Nếu có file ảnh thumbnail → upload lên Telegram và lưu metadata
+        let thumbnail: string | undefined = req.body.thumbnail;
         if (req.file) {
-            const { file_id } = await uploadToTelegram(
-                req.file.buffer,
-                req.file.originalname,
-                req.file.mimetype
-            );
-            thumbnail = `/api/upload/image/${file_id}`;
+            const uploaded = await uploadAssetService(req.file, req.user!._id, 'image');
+            thumbnail = uploaded.url;
         }
 
         const news = await createNewsService(
@@ -88,15 +120,11 @@ export const createNews = async (req: Request, res: Response, next: NextFunction
             req.user!.role
         );
 
-        const message = req.user!.role === 'reporter'
+        const message = news.status === 'pending'
             ? 'Tạo tin tức thành công, đang chờ biên tập viên/admin duyệt'
             : 'Tạo tin tức thành công';
 
-        res.status(201).json({
-            success: true,
-            message,
-            data: news,
-        });
+        sendSuccess(res, 201, message, news);
     } catch (error) {
         next(error);
     }
@@ -108,24 +136,23 @@ export const createNews = async (req: Request, res: Response, next: NextFunction
 export const updateNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
         const { id } = req.params;
+        const { title, content, summary, category, tags, status } = req.body;
+        let thumbnail: string | undefined = req.body.thumbnail;
 
-        // Nếu có file ảnh thumbnail mới → upload lên Telegram
+        // Nếu có file ảnh thumbnail mới → upload lên Telegram và lưu metadata
         if (req.file) {
-            const { file_id } = await uploadToTelegram(
-                req.file.buffer,
-                req.file.originalname,
-                req.file.mimetype
-            );
-            req.body.thumbnail = `/api/upload/image/${file_id}`;
+            const uploaded = await uploadAssetService(req.file, req.user!._id, 'image');
+            thumbnail = uploaded.url;
         }
 
-        const news = await updateNewsService(id as string, req.body, req.user!._id, req.user!.role);
+        const news = await updateNewsService(
+            id as string,
+            { title, content, summary, category, tags, thumbnail, status },
+            req.user!._id,
+            req.user!.role
+        );
 
-        res.status(200).json({
-            success: true,
-            message: 'Cập nhật tin tức thành công',
-            data: news,
-        });
+        sendSuccess(res, 200, 'Cập nhật tin tức thành công', news);
     } catch (error) {
         next(error);
     }
@@ -139,11 +166,7 @@ export const deleteNews = async (req: Request, res: Response, next: NextFunction
         const { id } = req.params;
         await deleteNewsService(id as string, req.user!._id, req.user!.role);
 
-        res.status(200).json({
-            success: true,
-            message: 'Xóa tin tức thành công',
-            data: { id },
-        });
+        sendSuccess(res, 200, 'Xóa tin tức thành công', { id });
     } catch (error) {
         next(error);
     }
@@ -157,11 +180,7 @@ export const approveNews = async (req: Request, res: Response, next: NextFunctio
         const { id } = req.params;
         const news = await approveNewsService(id as string);
 
-        res.status(200).json({
-            success: true,
-            message: 'Duyệt bài viết thành công',
-            data: news,
-        });
+        sendSuccess(res, 200, 'Duyệt bài viết thành công', news);
     } catch (error) {
         next(error);
     }
@@ -173,14 +192,10 @@ export const approveNews = async (req: Request, res: Response, next: NextFunctio
 export const rejectNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
         const { id } = req.params;
-        const { reason } = req.body;
+        const { reason } = req.body || {};
         const result = await rejectNewsService(id as string, reason);
 
-        res.status(200).json({
-            success: true,
-            message: 'Từ chối bài viết',
-            data: result,
-        });
+        sendSuccess(res, 200, 'Từ chối bài viết', result);
     } catch (error) {
         next(error);
     }
@@ -191,18 +206,17 @@ export const rejectNews = async (req: Request, res: Response, next: NextFunction
 // =============================================
 export const getPendingNews = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const { page, limit } = req.query;
+        const { page, limit, search, category, sortBy, order } = req.query;
         const result = await getPendingNewsService({
-            page: Number(page) || 1,
-            limit: Number(limit) || 10,
+            page: Number(page) || undefined,
+            limit: Number(limit) || undefined,
+            search: search as string | undefined,
+            category: category as string | undefined,
+            sortBy: sortBy as string | undefined,
+            order: order as 'asc' | 'desc' | undefined,
         });
 
-        res.status(200).json({
-            success: true,
-            message: 'Danh sách bài chờ duyệt',
-            data: result.news,
-            pagination: result.pagination,
-        });
+        sendSuccess(res, 200, 'Danh sách bài chờ duyệt', result.news, result.pagination);
     } catch (error) {
         next(error);
     }

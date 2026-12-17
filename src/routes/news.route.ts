@@ -1,10 +1,12 @@
 // news.route.ts
-// Router tin tức — PUBLIC (đọc) + PRIVATE (thêm/sửa/xóa) + ADMIN (duyệt bài)
+// Router tin tức — PUBLIC (đọc) + PRIVATE (quản lý, thêm/sửa/xóa, tìm kiếm/sắp xếp) + ADMIN (duyệt bài)
 
 import { Router } from 'express';
 import {
     getAllNews,
     getNewsById,
+    getManageNews,
+    getManageNewsById,
     createNews,
     updateNews,
     deleteNews,
@@ -14,29 +16,35 @@ import {
 } from '../controllers/news.controller.js';
 import { authMiddleware, adminMiddleware, authorizeRoles } from '../middlewares/auth.middleware.js';
 import { uploadSingle } from '../middlewares/upload.middleware.js';
+import { validateObjectId } from '../middlewares/validate.middleware.js';
 
 const newsRouter = Router();
+const newsCreators = authorizeRoles('admin', 'editor', 'reporter');
+
+// ==================
+// 🔒 PRIVATE READ / SEARCH / SORT ROUTES (đặt TRƯỚC /:id)
+// ==================
+newsRouter.get('/manage', authMiddleware, newsCreators, getManageNews);
+newsRouter.get('/manage/:id', authMiddleware, newsCreators, validateObjectId('id'), getManageNewsById);
+newsRouter.get('/pending', authMiddleware, adminMiddleware, getPendingNews);
 
 // ==================
 // 🌐 PUBLIC ROUTES
 // ==================
-newsRouter.get('/', getAllNews);           // GET /api/news         — Danh sách tin tức
-newsRouter.get('/pending', authMiddleware, adminMiddleware, getPendingNews);  // GET /api/news/pending — Bài chờ duyệt (ADMIN)
-newsRouter.get('/:id', getNewsById);      // GET /api/news/:id     — Chi tiết 1 tin
+newsRouter.get('/', getAllNews);
+newsRouter.get('/:id', validateObjectId('id'), getNewsById);
 
 // ==================
-// 🔒 AUTHORIZED ROUTES (chỉ phóng viên, biên tập viên, admin)
+// 🔒 AUTHORIZED CRUD ROUTES (phóng viên, biên tập viên, admin)
 // ==================
-const newsCreators = authorizeRoles('admin', 'editor', 'reporter');
-
-newsRouter.post('/', authMiddleware, newsCreators, uploadSingle('thumbnail'), createNews);         // POST   /api/news      — Tạo tin mới
-newsRouter.put('/:id', authMiddleware, newsCreators, uploadSingle('thumbnail'), updateNews);       // PUT    /api/news/:id  — Cập nhật tin
-newsRouter.delete('/:id', authMiddleware, newsCreators, deleteNews);    // DELETE /api/news/:id  — Xóa tin
+newsRouter.post('/', authMiddleware, newsCreators, uploadSingle('thumbnail'), createNews);
+newsRouter.put('/:id', authMiddleware, newsCreators, validateObjectId('id'), uploadSingle('thumbnail'), updateNews);
+newsRouter.delete('/:id', authMiddleware, newsCreators, validateObjectId('id'), deleteNews);
 
 // ==================
 // 👑 ADMIN ROUTES (chỉ admin)
 // ==================
-newsRouter.patch('/:id/approve', authMiddleware, adminMiddleware, approveNews);   // PATCH /api/news/:id/approve — Duyệt bài
-newsRouter.patch('/:id/reject', authMiddleware, adminMiddleware, rejectNews);     // PATCH /api/news/:id/reject  — Từ chối bài
+newsRouter.patch('/:id/approve', authMiddleware, adminMiddleware, validateObjectId('id'), approveNews);
+newsRouter.patch('/:id/reject', authMiddleware, adminMiddleware, validateObjectId('id'), rejectNews);
 
 export default newsRouter;

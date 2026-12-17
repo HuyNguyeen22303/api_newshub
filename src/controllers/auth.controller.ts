@@ -8,7 +8,7 @@ import {
     refreshTokenService,
     logoutService,
 } from '../services/auth.service.js';
-import ApiError from '../utils/ApiError.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
 
 // =============================================
 // POST /api/auth/register — Đăng ký tài khoản
@@ -16,19 +16,9 @@ import ApiError from '../utils/ApiError.js';
 export const register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
         const { name, email, password } = req.body;
-
-        // Validate input cơ bản
-        if (!name || !email || !password) {
-            throw new ApiError(400, 'Vui lòng nhập đầy đủ name, email, password');
-        }
-
         const result = await registerService({ name, email, password });
 
-        res.status(201).json({
-            success: true,
-            message: 'Đăng ký thành công',
-            data: result,
-        });
+        sendSuccess(res, 201, 'Đăng ký thành công', result);
     } catch (error) {
         next(error);
     }
@@ -40,18 +30,9 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 export const login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
         const { email, password } = req.body;
-
-        if (!email || !password) {
-            throw new ApiError(400, 'Vui lòng nhập email và password');
-        }
-
         const result = await loginService({ email, password });
 
-        res.status(200).json({
-            success: true,
-            message: 'Đăng nhập thành công',
-            data: result,
-        });
+        sendSuccess(res, 200, 'Đăng nhập thành công', result);
     } catch (error) {
         next(error);
     }
@@ -62,19 +43,10 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 // =============================================
 export const refreshToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-        const { refreshToken } = req.body;
+        const { refreshToken: token } = req.body;
+        const result = await refreshTokenService(token);
 
-        if (!refreshToken) {
-            throw new ApiError(400, 'Refresh token là bắt buộc');
-        }
-
-        const result = await refreshTokenService(refreshToken);
-
-        res.status(200).json({
-            success: true,
-            message: 'Cấp token mới thành công',
-            data: result,
-        });
+        sendSuccess(res, 200, 'Cấp token mới thành công', result);
     } catch (error) {
         next(error);
     }
@@ -87,10 +59,7 @@ export const logout = async (req: Request, res: Response, next: NextFunction): P
     try {
         await logoutService(req.user!._id);
 
-        res.status(200).json({
-            success: true,
-            message: 'Đăng xuất thành công',
-        });
+        sendSuccess(res, 200, 'Đăng xuất thành công');
     } catch (error) {
         next(error);
     }

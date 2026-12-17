@@ -22,7 +22,8 @@ cd api_newshub
 # Cài dependencies
 npm install
 
-# Tạo file .env (xem mẫu bên dưới)
+# Tạo file .env từ file mẫu
+cp .env.example .env
 
 # Chạy dev server
 npm run dev
@@ -38,6 +39,8 @@ PORT=2727
 MONGODB_URI=mongodb://localhost:27017/newshub
 JWT_SECRET=your_jwt_secret_key
 JWT_REFRESH_SECRET=your_jwt_refresh_secret_key
+JWT_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token
 TELEGRAM_CHAT_ID=your_telegram_chat_id
 ```
@@ -245,7 +248,7 @@ GET /api/news?category=technology&page=1&limit=5&sortBy=viewCount&order=desc
 
 ---
 
-#### Lấy chi tiết tin tức (Public)
+#### Lấy chi tiết tin tức (Public — chỉ bài `published`)
 
 ```
 GET /api/news/:id
@@ -273,6 +276,31 @@ GET /api/news/:id
   }
 }
 ```
+
+---
+
+#### Tìm kiếm, lọc & sắp xếp tin tức quản trị 🔒 (Reporter, Editor, Admin)
+
+```
+GET /api/news/manage
+```
+
+**Headers:**
+```
+Authorization: Bearer <accessToken>
+```
+
+**Query Params:** `page`, `limit`, `search`, `category`, `status` (`draft`, `pending`, `published`, `rejected`, `archived`), `author` (Admin/Editor), `sortBy` (`createdAt`, `updatedAt`, `publishedAt`, `viewCount`, `title`), `order` (`asc` / `desc`)
+
+> Reporter chỉ xem được bài viết của chính mình; Editor/Admin xem được toàn bộ bài viết (bao gồm chưa xuất bản).
+
+#### Xem chi tiết tin tức nội bộ 🔒 (Reporter - bài của mình, Editor/Admin - tất cả)
+
+```
+GET /api/news/manage/:id
+```
+
+> Cho phép xem cả bài `draft`, `pending`, `rejected`, `archived` mà không làm tăng `viewCount`.
 
 ---
 
@@ -467,9 +495,9 @@ Authorization: Bearer <accessToken>
 
 ---
 
-### 📸 Upload (Lưu trữ ảnh qua Telegram Bot API)
+### 📸 Upload & Xóa File (Lưu trữ qua Telegram Bot API)
 
-Hệ thống sử dụng **Multer (Memory Storage)** để nhận file và gửi trực tiếp dữ liệu Buffer lên **Telegram Bot API** để lưu trữ mà không tốn dung lượng ổ cứng server. Khi cần hiển thị ảnh, server sẽ làm **proxy** để tải và trả lại dữ liệu ảnh cho client.
+Hệ thống sử dụng **Multer (Memory Storage)** để nhận file và gửi trực tiếp dữ liệu Buffer lên **Telegram Bot API** để lưu trữ, đồng thời lưu metadata (`fileId`, `messageId`, `uploadedBy`) trong MongoDB để quản lý phân quyền và xóa file. Khi cần hiển thị/tải file, server sẽ làm **proxy** trả dữ liệu cho client.
 
 #### Upload 1 ảnh 🔒
 
@@ -547,13 +575,67 @@ Content-Type: multipart/form-data
 
 ---
 
-#### Serve/Hiển thị ảnh (Public Proxy)
+#### Serve/Hiển thị ảnh hoặc file (Public Proxy)
 
 ```
 GET /api/upload/image/:fileId
+GET /api/upload/file/:fileId
 ```
 
-> API này là public, client (như thẻ `<img>` trong HTML/React) gọi URL `/api/upload/image/:fileId` để tải ảnh. Backend tự động tải stream dữ liệu từ Telegram và trả về cùng header cache 24h (`Cache-Control: public, max-age=86400`).
+> API này là public, client gọi URL `/api/upload/image/:fileId` hoặc `/api/upload/file/:fileId` để tải file. Backend tự động kiểm tra trạng thái trong DB và tải dữ liệu từ Telegram về trả cho client (`Cache-Control: public, max-age=86400`). Nếu file đã bị xóa qua API `DELETE`, endpoint này sẽ trả về `404`.
+
+---
+
+#### Upload 1 file tài liệu / ảnh 🔒
+
+```
+POST /api/upload/file
+```
+
+**Headers:**
+```
+Authorization: Bearer <accessToken>
+Content-Type: multipart/form-data
+```
+
+**Form-Data:**
+- `file`: File ảnh hoặc tài liệu (`jpeg`, `png`, `gif`, `webp`, `pdf`, `txt`, `doc`, `docx`, `xls`, `xlsx`, `zip`; tối đa 10MB)
+
+#### Upload nhiều file tài liệu / ảnh (Tối đa 10 file) 🔒
+
+```
+POST /api/upload/files
+```
+
+**Form-Data:**
+- `files`: Danh sách nhiều file (tối đa 10 file)
+
+---
+
+#### Xóa file đã upload 🔒 (Chủ file hoặc Editor/Admin)
+
+```
+DELETE /api/upload/image/:fileId
+DELETE /api/upload/file/:fileId
+DELETE /api/upload/:fileId
+```
+
+**Headers:**
+```
+Authorization: Bearer <accessToken>
+```
+
+**Response (200):**
+```json
+{
+  "success": true,
+  "message": "Xóa file thành công",
+  "data": {
+    "file_id": "AgACAgIAAxkBAA...",
+    "deletedFromTelegram": true
+  }
+}
+```
 
 ---
 
@@ -566,7 +648,9 @@ GET /api/upload/image/:fileId
 | POST | `/api/auth/refresh-token` | ❌ | All | Refresh access token |
 | POST | `/api/auth/logout` | 🔒 | All | Đăng xuất |
 | GET | `/api/news` | ❌ | All | Lấy danh sách tin tức (published) |
-| GET | `/api/news/:id` | ❌ | All | Xem chi tiết tin tức (tăng viewCount) |
+| GET | `/api/news/:id` | ❌ | All | Xem chi tiết tin tức published (tăng viewCount) |
+| GET | `/api/news/manage` | 🔒 | Reporter, Editor, Admin | Tìm kiếm, lọc, sắp xếp tin tức nội bộ |
+| GET | `/api/news/manage/:id` | 🔒 | Reporter (của mình), Editor, Admin | Xem chi tiết tin tức nội bộ (mọi status) |
 | POST | `/api/news` | 🔒 | Reporter, Editor, Admin | Tạo tin tức mới (có upload thumbnail) |
 | PUT | `/api/news/:id` | 🔒 | Reporter (của mình), Editor, Admin | Cập nhật tin tức (có upload thumbnail) |
 | DELETE | `/api/news/:id` | 🔒 | Reporter (của mình), Editor, Admin | Xóa mềm tin tức |
@@ -575,7 +659,13 @@ GET /api/upload/image/:fileId
 | PATCH | `/api/news/:id/reject` | 🔒 | 👑 Admin | Từ chối bài viết |
 | POST | `/api/upload/image` | 🔒 | All | Upload 1 file ảnh lên Telegram Storage |
 | POST | `/api/upload/images` | 🔒 | All | Upload nhiều file ảnh (tối đa 10) |
+| POST | `/api/upload/file` | 🔒 | All | Upload 1 file tài liệu / ảnh |
+| POST | `/api/upload/files` | 🔒 | All | Upload nhiều file tài liệu / ảnh (tối đa 10) |
 | GET | `/api/upload/image/:fileId` | ❌ | All | Public Proxy serve ảnh từ Telegram |
+| GET | `/api/upload/file/:fileId` | ❌ | All | Public Proxy serve file từ Telegram |
+| DELETE | `/api/upload/image/:fileId` | 🔒 | Chủ file, Editor, Admin | Xóa file ảnh |
+| DELETE | `/api/upload/file/:fileId` | 🔒 | Chủ file, Editor, Admin | Xóa file tài liệu |
+| DELETE | `/api/upload/:fileId` | 🔒 | Chủ file, Editor, Admin | Xóa file theo fileId |
 
 > 🔒 = Cần gửi header `Authorization: Bearer <accessToken>`
 >
@@ -587,36 +677,43 @@ GET /api/upload/image/:fileId
 
 ```
 src/
-├── app.ts                  # Entry point Express app & mount router
+├── app.ts                    # Entry point Express app, 404 & error handler
 ├── config/
-│   └── database.ts         # Kết nối MongoDB (Mongoose)
+│   ├── env.ts                # Đọc & validate biến môi trường tập trung
+│   └── database.ts           # Kết nối MongoDB (Mongoose)
 ├── constants/
-│   └── index.ts            # Hằng số & Enums (USER_ROLES, NEWS_CATEGORIES, NEWS_STATUS)
+│   └── index.ts              # Hằng số toàn cục & Enums
 ├── controllers/
-│   ├── auth.controller.ts  # Controller xử lý auth (login, register, logout, refresh)
-│   ├── news.controller.ts  # Controller xử lý tin tức & upload thumbnail bài viết
-│   └── upload.controller.ts# Controller xử lý upload ảnh đơn/nhiều & serve image proxy
+│   ├── auth.controller.ts    # Controller xử lý auth
+│   ├── news.controller.ts    # Controller xử lý tin tức (public & private)
+│   └── upload.controller.ts  # Controller upload, serve & xóa file
 ├── middlewares/
-│   ├── auth.middleware.ts   # Middleware xác thực JWT & authorize roles
-│   ├── error.middleware.ts  # Middleware xử lý lỗi tập trung (ApiError)
-│   └── upload.middleware.ts # Middleware cấu hình Multer parse multipart/form-data
+│   ├── auth.middleware.ts    # Middleware xác thực JWT & authorize roles
+│   ├── error.middleware.ts   # Middleware xử lý lỗi tập trung (ApiError)
+│   ├── upload.middleware.ts  # Middleware cấu hình Multer parse multipart/form-data
+│   └── validate.middleware.ts# Middleware validate ObjectId & body fields
 ├── models/
-│   ├── user.model.ts       # Schema User & mã hóa bcrypt password
-│   └── news.model.ts       # Schema News, text index & auto-slug generator
+│   ├── user.model.ts         # Schema User & mã hóa bcrypt password
+│   ├── news.model.ts         # Schema News, text index & auto-slug generator
+│   └── upload.model.ts       # Schema Upload lưu metadata & messageId
 ├── routes/
-│   ├── index.ts            # Router chính gom các sub-router
-│   ├── auth.route.ts       # Sub-router Auth
-│   ├── news.route.ts       # Sub-router News
-│   └── upload.route.ts     # Sub-router Upload
+│   ├── index.ts              # Router chính gom các sub-router
+│   ├── auth.route.ts         # Sub-router Auth
+│   ├── news.route.ts         # Sub-router News
+│   └── upload.route.ts       # Sub-router Upload
 ├── seeds/
-│   ├── check.ts            # Script kiểm tra DB
-│   └── seed.ts             # Script kho dữ liệu mẫu đầy đủ roles & bài viết
+│   ├── check.ts              # Script kiểm tra DB
+│   └── seed.ts               # Script dữ liệu mẫu
 ├── services/
-│   ├── auth.service.ts     # Logic nghiệp vụ xác thực & JWT token
-│   ├── news.service.ts     # Logic nghiệp vụ CRUD, phân trang & duyệt bài
-│   └── telegram.service.ts # Logic gửi & tải file qua Telegram Bot API
+│   ├── auth.service.ts       # Logic nghiệp vụ xác thực & JWT token
+│   ├── news.service.ts       # Logic nghiệp vụ CRUD, phân trang, tìm kiếm & duyệt bài
+│   ├── telegram.service.ts   # Logic gửi, tải & xóa file qua Telegram Bot API
+│   └── upload.service.ts     # Logic nghiệp vụ upload, serve & xóa file
+├── types/
+│   └── express.d.ts          # Mở rộng type toàn cục Express.Request.user
 └── utils/
-    └── ApiError.ts         # Custom Error Class kế thừa Error
+    ├── ApiError.ts           # Custom Error Class kế thừa Error
+    └── ApiResponse.ts        # Helper chuẩn hóa cấu trúc Response thành công
 ```
 
 ---

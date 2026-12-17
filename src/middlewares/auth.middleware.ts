@@ -5,22 +5,8 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import User from '../models/user.model.js';
 import ApiError from '../utils/ApiError.js';
-
+import env from '../config/env.js';
 import { UserRole } from '../constants/index.js';
-
-// Mở rộng Request để thêm trường user
-declare global {
-    namespace Express {
-        interface Request {
-            user?: {
-                _id: string;
-                name: string;
-                email: string;
-                role: string;
-            };
-        }
-    }
-}
 
 // ==============================
 // Auth Middleware — Verify Access Token
@@ -41,10 +27,7 @@ export const authMiddleware = async (
         const token = authHeader.split(' ')[1];
 
         // Verify token
-        const decoded = jwt.verify(
-            token,
-            process.env.JWT_SECRET as string
-        ) as jwt.JwtPayload;
+        const decoded = jwt.verify(token, env.jwtSecret) as jwt.JwtPayload;
 
         // Tìm user trong DB
         const user = await User.findById(decoded.userId);

@@ -1,7 +1,7 @@
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 
-// Load biến môi trường từ file .env
-import 'dotenv/config';
+// Load & validate biến môi trường từ file .env
+import env from './config/env.js';
 
 // Import router chính (gom tất cả routes)
 import router from './routes/index.js';
@@ -9,18 +9,19 @@ import router from './routes/index.js';
 // Import kết nối database
 import connectDB from './config/database.js';
 
-// Import error handler middleware
+// Import error handler & utils
 import errorHandler from './middlewares/error.middleware.js';
+import ApiError from './utils/ApiError.js';
+import { sendSuccess } from './utils/ApiResponse.js';
 
 const app = express();
-const port = process.env.PORT || 2727;
+const port = env.port;
 
 // ========================
 // Middlewares toàn cục
 // ========================
 
 // express.json() — cho phép đọc dữ liệu JSON từ body request
-// Ví dụ: client gửi { "email": "abc@mail.com" } → req.body.email = "abc@mail.com"
 app.use(express.json());
 
 // express.urlencoded() — cho phép đọc dữ liệu từ form HTML
@@ -31,11 +32,19 @@ app.use(express.urlencoded({ extended: true }));
 // ========================
 
 // Mount tất cả routes với prefix /api
-// Kết quả: /api/auth/register, /api/auth/login, /api/news, ...
 app.use('/api', router);
 
 // Route mặc định để kiểm tra server chạy chưa
-app.get('/', (req, res) => { res.send('NewsHub API is running! 🚀'); });
+app.get('/', (_req: Request, res: Response) => {
+    sendSuccess(res, 200, 'NewsHub API is running! 🚀');
+});
+
+// ========================
+// 404 Not Found Handler (đặt SAU routes, TRƯỚC errorHandler)
+// ========================
+app.use((req: Request, _res: Response, next: NextFunction) => {
+    next(new ApiError(404, `Không tìm thấy đường dẫn: ${req.method} ${req.originalUrl}`));
+});
 
 // ========================
 // Error Handler (phải đặt SAU tất cả routes)
@@ -50,7 +59,7 @@ const startServer = async () => {
     await connectDB();
 
     app.listen(port, () => {
-        return console.log(`Express is listening at http://localhost:${port}`);
+        console.log(`Express is listening at http://localhost:${port}`);
     });
 };
 

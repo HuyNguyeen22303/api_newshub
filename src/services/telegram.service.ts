@@ -1,30 +1,29 @@
 // services/telegram.service.ts
-// Service giao tiếp với Telegram Bot API — upload & serve ảnh
+// Service giao tiếp với Telegram Bot API — upload, serve & xóa file
 
 import ApiError from '../utils/ApiError.js';
+import env from '../config/env.js';
 
-// ==============================
-// Config từ .env
-// ==============================
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
-const TELEGRAM_FILE_API = `https://api.telegram.org/file/bot${BOT_TOKEN}`;
+const getTelegramEndpoints = () => {
+    const botToken = env.telegramBotToken;
+    const chatId = env.telegramChatId;
 
-/**
- * Kiểm tra Telegram config có sẵn sàng không
- */
-const validateConfig = () => {
-    if (!BOT_TOKEN || !CHAT_ID) {
+    if (!botToken || !chatId) {
         throw new ApiError(
             500,
             'Thiếu cấu hình Telegram. Vui lòng set TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID trong .env'
         );
     }
+
+    return {
+        chatId,
+        apiUrl: `https://api.telegram.org/bot${botToken}`,
+        fileApiUrl: `https://api.telegram.org/file/bot${botToken}`,
+    };
 };
 
 // ==============================
-// Interface cho response từ Telegram API
+// Interfaces cho response từ Telegram API
 // ==============================
 interface TelegramPhotoSize {
     file_id: string;
@@ -34,9 +33,10 @@ interface TelegramPhotoSize {
     file_size?: number;
 }
 
-interface TelegramSendPhotoResponse {
+interface TelegramSendResponse {
     ok: boolean;
     result?: {
+        message_id: number;
         photo?: TelegramPhotoSize[];
         document?: {
             file_id: string;
@@ -60,104 +60,134 @@ interface TelegramGetFileResponse {
     description?: string;
 }
 
-// ==============================
-// Upload ảnh lên Telegram
-// ==============================
+interface TelegramDeleteResponse {
+    ok: boolean;
+    result?: boolean;
+    description?: string;
+}
 
-/**
- * Upload 1 ảnh lên Telegram qua sendPhoto API
- * @param buffer - Buffer của file ảnh
- * @param filename - Tên file gốc
- * @param mimetype - MIME type (ví dụ: image/jpeg)
- * @returns { file_id, file_unique_id, url } — url là proxy URL để serve ảnh
- */
+// ==============================
+// Upload ảnh hoặc file lên Telegram
+// ==============================
 export const uploadToTelegram = async (
     buffer: Buffer,
     filename: string,
-    mimetype: string
-): Promise<{ file_id: string; file_unique_id: string }> => {
-    validateConfig();
+    mimetype: string,
+    asDocument: boolean = false
+): Promise<{ file_id: string; file_unique_id: string; message_id: number }> => {
+    const { chatId, apiUrl } = getTelegramEndpoints();
 
-    // Tạo FormData để gửi multipart/form-data
     const formData = new FormData();
-    formData.append('chat_id', CHAT_ID!);
+    formData.append('chat_id', chatId);
 
-    // Tạo Blob từ buffer
     const blob = new Blob([new Uint8Array(buffer)], { type: mimetype });
-    formData.append('photo', blob, filename);
+    const endpoint = asDocument ? 'sendDocument' : 'sendPhoto';
+    const fieldName = asDocument ? 'document' : 'photo';
+    formData.append(fieldName, blob, filename);
 
-    // Gọi Telegram API
-    const response = await fetch(`${TELEGRAM_API}/sendPhoto`, {
+    const response = await fetch(`${apiUrl}/${endpoint}`, {
         method: 'POST',
         body: formData,
     });
 
-    const data = (await response.json()) as TelegramSendPhotoResponse;
+    const data = (await response.json()) as TelegramSendResponse;
 
-    if (!data.ok || !data.result?.photo) {
-        console.error('❌ Telegram sendPhoto error:', data.description);
+    if (!data.ok || !data.result) {
+        console.error(`❌ Telegram ${endpoint} error:`, data.description);
         throw new ApiError(
             500,
-            `Upload ảnh lên Telegram thất bại: ${data.description || 'Unknown error'}`
+            `Upload file lên Telegram thất bại: ${data.description || 'Unknown error'}`
         );
     }
 
-    // Lấy ảnh có resolution cao nhất (phần tử cuối mảng)
-    const photo = data.result.photo[data.result.photo.length - 1];
+    if (asDocument) {
+        const doc = data.result.document;
+        if (!doc) {
+            throw new ApiError(500, 'Upload file lên Telegram thất bại: Không nhận được document');
+        }
+        return {
+            file_id: doc.file_id,
+            file_unique_id: doc.file_unique_id,
+            message_id: data.result.message_id,
+        };
+    }
 
+    if (!data.result.photo || data.result.photo.length === 0) {
+        throw new ApiError(500, 'Upload ảnh lên Telegram thất bại: Không nhận được photo');
+    }
+
+    const photo = data.result.photo[data.result.photo.length - 1];
     return {
         file_id: photo.file_id,
         file_unique_id: photo.file_unique_id,
+        message_id: data.result.message_id,
     };
+};
+
+// ==============================
+// Xóa message chứa file trên Telegram
+// ==============================
+export const deleteFromTelegram = async (
+    messageId: number
+): Promise<{ deletedFromTelegram: boolean; warning?: string }> => {
+    const { chatId, apiUrl } = getTelegramEndpoints();
+
+    const response = await fetch(`${apiUrl}/deleteMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            chat_id: chatId,
+            message_id: messageId,
+        }),
+    });
+
+    const data = (await response.json()) as TelegramDeleteResponse;
+
+    if (!data.ok) {
+        // Telegram giới hạn xóa tin nhắn cũ hơn 48h hoặc tin nhắn đã bị xóa trước đó
+        console.warn('⚠️ Telegram deleteMessage warning:', data.description);
+        return {
+            deletedFromTelegram: false,
+            warning: data.description || 'Không thể xóa tin nhắn trên Telegram',
+        };
+    }
+
+    return { deletedFromTelegram: true };
 };
 
 // ==============================
 // Lấy URL download tạm thời từ file_id
 // ==============================
-
-/**
- * Gọi getFile API → lấy file_path → trả về URL download
- * Lưu ý: URL này chỉ có hiệu lực ~1 giờ
- */
 export const getFileUrl = async (fileId: string): Promise<string> => {
-    validateConfig();
+    const { apiUrl, fileApiUrl } = getTelegramEndpoints();
 
-    const response = await fetch(`${TELEGRAM_API}/getFile?file_id=${fileId}`);
+    const response = await fetch(`${apiUrl}/getFile?file_id=${encodeURIComponent(fileId)}`);
     const data = (await response.json()) as TelegramGetFileResponse;
 
     if (!data.ok || !data.result?.file_path) {
         throw new ApiError(
-            500,
-            `Không lấy được file từ Telegram: ${data.description || 'Unknown error'}`
+            404,
+            `Không tìm thấy file trên Telegram: ${data.description || 'Unknown error'}`
         );
     }
 
-    return `${TELEGRAM_FILE_API}/${data.result.file_path}`;
+    return `${fileApiUrl}/${data.result.file_path}`;
 };
 
 // ==============================
 // Download file từ Telegram → trả về Buffer
 // ==============================
-
-/**
- * Download ảnh từ Telegram servers
- * @param fileId - file_id từ Telegram
- * @returns { buffer, contentType } — dùng để serve cho client
- */
 export const downloadFile = async (
     fileId: string
 ): Promise<{ buffer: Buffer; contentType: string }> => {
-    // Bước 1: Lấy URL download
     const fileUrl = await getFileUrl(fileId);
-
-    // Bước 2: Download file
     const response = await fetch(fileUrl);
 
     if (!response.ok) {
-        throw new ApiError(500, 'Download ảnh từ Telegram thất bại');
+        throw new ApiError(500, 'Download file từ Telegram thất bại');
     }
 
-    const contentType = response.headers.get('content-type') || 'image/jpeg';
+    const contentType = response.headers.get('content-type') || 'application/octet-stream';
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 

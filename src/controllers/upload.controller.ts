@@ -1,123 +1,123 @@
 // controllers/upload.controller.ts
-// Controller upload ảnh — nhận file từ Multer, gửi lên Telegram, trả URL proxy
+// Controller upload & xóa file — nhận file từ Multer, gọi uploadService, trả response
 
 import { Request, Response, NextFunction } from 'express';
-import { uploadToTelegram, downloadFile } from '../services/telegram.service.js';
+import {
+    uploadAssetService,
+    serveAssetService,
+    deleteAssetService,
+} from '../services/upload.service.js';
+import { UploadFileType } from '../models/upload.model.js';
 import ApiError from '../utils/ApiError.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
 
-// =============================================
-// POST /api/upload/image — Upload 1 ảnh (PRIVATE)
-// =============================================
-export const uploadImage = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-): Promise<void> => {
-    try {
-        // Multer đã parse file → req.file
-        if (!req.file) {
-            throw new ApiError(400, 'Vui lòng chọn file ảnh để upload');
+const handleSingleUpload = (fileType: UploadFileType, emptyMsg: string, successMsg: string) => {
+    return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+        try {
+            if (!req.file) {
+                throw new ApiError(400, emptyMsg);
+            }
+
+            const result = await uploadAssetService(req.file, req.user!._id, fileType);
+            sendSuccess(res, 200, successMsg, result);
+        } catch (error) {
+            next(error);
         }
-
-        // Upload lên Telegram
-        const { file_id, file_unique_id } = await uploadToTelegram(
-            req.file.buffer,
-            req.file.originalname,
-            req.file.mimetype
-        );
-
-        // Trả về URL proxy để client sử dụng
-        const imageUrl = `/api/upload/image/${file_id}`;
-
-        res.status(200).json({
-            success: true,
-            message: 'Upload ảnh thành công',
-            data: {
-                url: imageUrl,
-                file_id,
-                file_unique_id,
-                originalName: req.file.originalname,
-                size: req.file.size,
-                mimetype: req.file.mimetype,
-            },
-        });
-    } catch (error) {
-        next(error);
-    }
+    };
 };
 
-// =============================================
-// POST /api/upload/images — Upload nhiều ảnh (PRIVATE)
-// =============================================
-export const uploadImages = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-): Promise<void> => {
-    try {
-        const files = req.files as Express.Multer.File[];
+const handleMultipleUpload = (fileType: UploadFileType, emptyMsg: string, label: string) => {
+    return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+        try {
+            const files = req.files as Express.Multer.File[];
+            if (!files || files.length === 0) {
+                throw new ApiError(400, emptyMsg);
+            }
 
-        if (!files || files.length === 0) {
-            throw new ApiError(400, 'Vui lòng chọn ít nhất 1 file ảnh để upload');
-        }
-
-        // Upload từng file lên Telegram song song
-        const uploadPromises = files.map(async (file) => {
-            const { file_id, file_unique_id } = await uploadToTelegram(
-                file.buffer,
-                file.originalname,
-                file.mimetype
+            const results = await Promise.all(
+                files.map((file) => uploadAssetService(file, req.user!._id, fileType))
             );
 
-            return {
-                url: `/api/upload/image/${file_id}`,
-                file_id,
-                file_unique_id,
-                originalName: file.originalname,
-                size: file.size,
-                mimetype: file.mimetype,
-            };
-        });
-
-        const results = await Promise.all(uploadPromises);
-
-        res.status(200).json({
-            success: true,
-            message: `Upload ${results.length} ảnh thành công`,
-            data: results,
-        });
-    } catch (error) {
-        next(error);
-    }
+            sendSuccess(res, 200, `Upload ${results.length} ${label} thành công`, results);
+        } catch (error) {
+            next(error);
+        }
+    };
 };
 
-// =============================================
-// GET /api/upload/image/:fileId — Serve ảnh qua proxy (PUBLIC)
-// =============================================
-export const serveImage = async (
+// POST /api/upload/image — Upload 1 ảnh (PRIVATE)
+export const uploadImage = handleSingleUpload(
+    'image',
+    'Vui lòng chọn file ảnh để upload',
+    'Upload ảnh thành công'
+);
+
+// POST /api/upload/images — Upload nhiều ảnh (PRIVATE)
+export const uploadImages = handleMultipleUpload(
+    'image',
+    'Vui lòng chọn ít nhất 1 file ảnh để upload',
+    'ảnh'
+);
+
+// POST /api/upload/file — Upload 1 file tài liệu/ảnh (PRIVATE)
+export const uploadFile = handleSingleUpload(
+    'file',
+    'Vui lòng chọn file để upload',
+    'Upload file thành công'
+);
+
+// POST /api/upload/files — Upload nhiều file tài liệu/ảnh (PRIVATE)
+export const uploadFiles = handleMultipleUpload(
+    'file',
+    'Vui lòng chọn ít nhất 1 file để upload',
+    'file'
+);
+
+// GET /api/upload/image/:fileId & GET /api/upload/file/:fileId — Serve file qua proxy (PUBLIC)
+export const serveFile = async (
     req: Request,
     res: Response,
     next: NextFunction
 ): Promise<void> => {
     try {
         const { fileId } = req.params;
-
-        if (!fileId) {
+        if (!fileId || typeof fileId !== 'string') {
             throw new ApiError(400, 'Thiếu file ID');
         }
 
-        // Download ảnh từ Telegram
-        const { buffer, contentType } = await downloadFile(fileId as string);
+        const { buffer, contentType, originalName } = await serveAssetService(fileId);
 
-        // Set headers cho response
-        res.set({
+        const headers: Record<string, string> = {
             'Content-Type': contentType,
             'Content-Length': buffer.length.toString(),
-            'Cache-Control': 'public, max-age=86400', // Cache 24 giờ
-        });
+            'Cache-Control': 'public, max-age=86400',
+        };
 
-        // Gửi binary data
+        if (originalName && !contentType.startsWith('image/')) {
+            headers['Content-Disposition'] = `inline; filename="${encodeURIComponent(originalName)}"`;
+        }
+
+        res.set(headers);
         res.send(buffer);
+    } catch (error) {
+        next(error);
+    }
+};
+
+// DELETE /api/upload/image/:fileId & DELETE /api/upload/file/:fileId & DELETE /api/upload/:fileId — Xóa file (PRIVATE)
+export const deleteFile = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
+    try {
+        const { fileId } = req.params;
+        if (!fileId || typeof fileId !== 'string') {
+            throw new ApiError(400, 'Thiếu file ID');
+        }
+
+        const result = await deleteAssetService(fileId, req.user!._id, req.user!.role);
+        sendSuccess(res, 200, 'Xóa file thành công', result);
     } catch (error) {
         next(error);
     }

@@ -3,59 +3,60 @@
 
 import multer from 'multer';
 import ApiError from '../utils/ApiError.js';
+import {
+    ALLOWED_FILE_MIME_TYPES,
+    ALLOWED_IMAGE_MIME_TYPES,
+    UPLOAD_MAX_FILES_COUNT,
+    UPLOAD_MAX_FILE_SIZE,
+} from '../constants/index.js';
 
-// ==============================
-// Allowed MIME types — chỉ chấp nhận file ảnh
-// ==============================
-const ALLOWED_MIME_TYPES = [
-    'image/jpeg',
-    'image/png',
-    'image/gif',
-    'image/webp',
-];
+const createUploader = (allowedMimeTypes: readonly string[]) =>
+    multer({
+        storage: multer.memoryStorage(),
+        limits: {
+            fileSize: UPLOAD_MAX_FILE_SIZE,
+        },
+        fileFilter: (_req, file, cb) => {
+            if (allowedMimeTypes.includes(file.mimetype)) {
+                cb(null, true);
+            } else {
+                cb(
+                    new ApiError(
+                        400,
+                        `Định dạng file không hợp lệ: ${file.mimetype}. Chỉ chấp nhận: ${allowedMimeTypes.join(', ')}`
+                    )
+                );
+            }
+        },
+    });
 
-// ==============================
-// Multer config
-// ==============================
-const upload = multer({
-    // memoryStorage: giữ file trong RAM dưới dạng Buffer
-    // Không ghi file ra disk → gửi thẳng buffer lên Telegram
-    storage: multer.memoryStorage(),
-
-    // Giới hạn kích thước file tối đa 10MB
-    limits: {
-        fileSize: 10 * 1024 * 1024, // 10MB
-    },
-
-    // File filter — validate loại file trước khi upload
-    fileFilter: (_req, file, cb) => {
-        if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-            cb(null, true);
-        } else {
-            cb(new ApiError(
-                400,
-                `Định dạng file không hợp lệ: ${file.mimetype}. Chỉ chấp nhận: ${ALLOWED_MIME_TYPES.join(', ')}`
-            ));
-        }
-    },
-});
-
-// ==============================
-// Export middleware functions
-// ==============================
+const imageUpload = createUploader(ALLOWED_IMAGE_MIME_TYPES);
+const fileUpload = createUploader(ALLOWED_FILE_MIME_TYPES);
 
 /**
  * Upload 1 ảnh — dùng cho thumbnail, avatar
- * @param fieldName - tên field trong form-data (ví dụ: 'image', 'avatar')
  */
-export const uploadSingle = (fieldName: string) => upload.single(fieldName);
+export const uploadSingle = (fieldName: string) => imageUpload.single(fieldName);
 
 /**
- * Upload nhiều ảnh — dùng cho ảnh trong nội dung bài viết
- * @param fieldName - tên field trong form-data
- * @param maxCount - số lượng file tối đa (mặc định 10)
+ * Upload nhiều ảnh
  */
-export const uploadMultiple = (fieldName: string, maxCount: number = 10) =>
-    upload.array(fieldName, maxCount);
+export const uploadMultiple = (
+    fieldName: string,
+    maxCount: number = UPLOAD_MAX_FILES_COUNT
+) => imageUpload.array(fieldName, maxCount);
 
-export default upload;
+/**
+ * Upload 1 file tài liệu / ảnh
+ */
+export const uploadFileSingle = (fieldName: string) => fileUpload.single(fieldName);
+
+/**
+ * Upload nhiều file tài liệu / ảnh
+ */
+export const uploadFileMultiple = (
+    fieldName: string,
+    maxCount: number = UPLOAD_MAX_FILES_COUNT
+) => fileUpload.array(fieldName, maxCount);
+
+export default imageUpload;
